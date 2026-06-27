@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from gateway.platforms.qqbot.constants import FILE_UPLOAD_TIMEOUT
+from utils import format_size as _format_size_shared
 
 logger = logging.getLogger(__name__)
 
@@ -532,12 +533,7 @@ class ChunkedUploader:
 
 def format_size(size_bytes: int) -> str:
     """Return a human-readable file size string (e.g. ``'12.3 MB'``)."""
-    size = float(size_bytes)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024.0:
-            return f"{size:.1f} {unit}"
-        size /= 1024.0
-    return f"{size:.1f} TB"
+    return _format_size_shared(size_bytes, decimal_bytes=True)
 
 
 def _read_file_chunk(file_path: str, offset: int, length: int) -> bytes:

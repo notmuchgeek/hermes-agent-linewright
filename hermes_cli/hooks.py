@@ -22,6 +22,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List
 
+from utils import truncate_text
+
 
 def hooks_command(args) -> None:
     """Entry point for ``hermes hooks`` — dispatches to the requested action."""
@@ -265,7 +267,7 @@ def _print_run_result(result: Dict[str, Any]) -> None:
 
 
 def _truncate(s: str, n: int) -> str:
-    return s if len(s) <= n else s[: n - 3] + "..."
+    return truncate_text(s, n, suffix="...")
 
 
 # ---------------------------------------------------------------------------

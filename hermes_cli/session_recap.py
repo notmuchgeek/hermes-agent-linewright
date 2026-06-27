@@ -23,6 +23,8 @@ import os
 from collections import Counter
 from typing import Any, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from utils import truncate_text
+
 # How many recent user/assistant turns we consider "recent activity".
 _RECENT_TURN_WINDOW = 20
 
@@ -230,9 +232,7 @@ def _summarise_tool_activity(
 
 def _truncate(text: str, limit: int) -> str:
     text = " ".join(text.split())  # collapse newlines for a compact one-liner
-    if len(text) <= limit:
-        return text
-    return text[: limit - 1].rstrip() + "…"
+    return truncate_text(text, limit)
 
 
 def build_recap(
