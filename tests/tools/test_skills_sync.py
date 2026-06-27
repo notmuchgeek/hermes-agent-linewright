@@ -103,7 +103,7 @@ class TestDirHash:
         d = tmp_path / "empty"
         d.mkdir()
         h = _dir_hash(d)
-        assert isinstance(h, str) and len(h) == 32
+        assert isinstance(h, str) and len(h) == 64
 
     def test_nonexistent_dir(self, tmp_path):
         h = _dir_hash(tmp_path / "nope")

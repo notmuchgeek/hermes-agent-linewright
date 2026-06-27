@@ -1099,14 +1099,17 @@ class APIServerAdapter(BasePlatformAdapter):
     async def _handle_health_detailed(self, request: "web.Request") -> "web.Response":
         """GET /health/detailed — rich status for cross-container dashboard probing.
 
-        Returns gateway state, connected platforms, PID, and uptime so the
+        Returns gateway state, connected platforms, and uptime so the
         dashboard can display full status without needing a shared PID file or
         /proc access.  No authentication required.
+
+        PID is only included for authenticated requests to avoid leaking
+        process identifiers to unauthenticated callers.
         """
         from gateway.status import read_runtime_status
 
         runtime = read_runtime_status() or {}
-        return web.json_response({
+        payload: Dict[str, Any] = {
             "status": "ok",
             "platform": "hermes-agent",
             "version": _hermes_version(),
@@ -1115,8 +1118,11 @@ class APIServerAdapter(BasePlatformAdapter):
             "active_agents": runtime.get("active_agents", 0),
             "exit_reason": runtime.get("exit_reason"),
             "updated_at": runtime.get("updated_at"),
-            "pid": os.getpid(),
-        })
+        }
+        # Only expose PID to authenticated callers.
+        if self._check_auth(request) is None:
+            payload["pid"] = os.getpid()
+        return web.json_response(payload)
 
     async def _handle_models(self, request: "web.Request") -> "web.Response":
         """GET /v1/models — return hermes-agent as an available model."""

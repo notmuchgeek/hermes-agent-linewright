@@ -16,13 +16,39 @@ TABLE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _connect() -> sqlite3.Connection:
-    return sqlite3.connect(f"file:{DATABASE_PATH}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{DATABASE_PATH}?mode=ro", uri=True)
+    # Disable load_extension to prevent loading arbitrary shared libraries
+    # even though the connection is read-only.
+    try:
+        conn.execute("SELECT 1")  # ensure connection is usable
+        conn.enable_load_extension(False)
+    except AttributeError:
+        pass  # older sqlite3 builds without enable_load_extension
+    return conn
+
+
+# Statements that must never run even in read-only mode.
+_DANGEROUS_KEYWORDS_RE = re.compile(
+    r"\b(attach|detach|load_extension|create|drop|insert|update|delete|"
+    r"replace|alter|reindex|analyze|vacuum|pragma)\b",
+    re.IGNORECASE,
+)
 
 
 def _reject_mutation(sql: str) -> None:
     normalized = sql.strip().lower()
-    if not normalized.startswith("select"):
+    # Allow SELECT and WITH ... SELECT (CTEs)
+    if not (normalized.startswith("select") or normalized.startswith("with")):
         raise ValueError("Only SELECT queries are allowed")
+    if _DANGEROUS_KEYWORDS_RE.search(normalized):
+        raise ValueError(
+            "Query contains disallowed keywords (DDL/DML/ATTACH/PRAGMA)"
+        )
+    # Block multiple statements (semicolons outside of string literals)
+    # by stripping quoted strings and checking for remaining semicolons.
+    stripped = re.sub(r"'[^']*'", "", re.sub(r'"[^"]*"', "", normalized))
+    if ";" in stripped:
+        raise ValueError("Multiple statements are not allowed")
 
 
 def _validate_table_name(table_name: str) -> str:
