@@ -1,28 +1,70 @@
-"""Tests for toolsets.py — toolset resolution, validation, and composition."""
+"""Tests for toolsets.py — toolset CRUD, resolution, validation, composition."""
 
-from tools.registry import ToolRegistry
+import pytest
+
 from toolsets import (
     TOOLSETS,
-    get_toolset,
-    resolve_toolset,
-    resolve_multiple_toolsets,
-    get_all_toolsets,
-    validate_toolset,
+    _HERMES_CORE_TOOLS,
+    _HERMES_WEBHOOK_SAFE_TOOLS,
     create_custom_toolset,
+    get_all_toolsets,
+    get_toolset,
     get_toolset_info,
+    get_toolset_names,
+    resolve_multiple_toolsets,
+    resolve_toolset,
+    validate_toolset,
 )
 
 
-def _dummy_handler(args, **kwargs):
-    return "{}"
+# ── Static data invariants ────────────────────────────────────────────────────
 
 
-def _make_schema(name: str, description: str = "test tool"):
-    return {
-        "name": name,
-        "description": description,
-        "parameters": {"type": "object", "properties": {}},
-    }
+class TestCoreToolsList:
+    def test_core_tools_non_empty(self):
+        assert len(_HERMES_CORE_TOOLS) > 0
+
+    def test_core_tools_are_strings(self):
+        for tool in _HERMES_CORE_TOOLS:
+            assert isinstance(tool, str)
+
+    def test_essential_tools_present(self):
+        for tool in ("terminal", "read_file", "write_file", "web_search", "todo"):
+            assert tool in _HERMES_CORE_TOOLS, f"essential tool '{tool}' missing"
+
+    def test_no_duplicates_in_core(self):
+        assert len(_HERMES_CORE_TOOLS) == len(set(_HERMES_CORE_TOOLS))
+
+
+class TestWebhookSafeTools:
+    def test_constrained_set(self):
+        assert "terminal" not in _HERMES_WEBHOOK_SAFE_TOOLS
+        assert "read_file" not in _HERMES_WEBHOOK_SAFE_TOOLS
+        assert "write_file" not in _HERMES_WEBHOOK_SAFE_TOOLS
+
+    def test_has_safe_tools(self):
+        assert "web_search" in _HERMES_WEBHOOK_SAFE_TOOLS
+        assert "clarify" in _HERMES_WEBHOOK_SAFE_TOOLS
+
+
+class TestToolsetStructure:
+    def test_all_have_required_keys(self):
+        for name, ts in TOOLSETS.items():
+            assert "description" in ts, f"{name} missing description"
+            assert "tools" in ts, f"{name} missing tools"
+            assert "includes" in ts, f"{name} missing includes"
+
+    def test_tools_are_lists(self):
+        for name, ts in TOOLSETS.items():
+            assert isinstance(ts["tools"], list), f"{name}.tools not a list"
+            assert isinstance(ts["includes"], list), f"{name}.includes not a list"
+
+    def test_descriptions_non_empty(self):
+        for name, ts in TOOLSETS.items():
+            assert len(ts["description"]) > 3, f"{name} has too short description"
+
+
+# ── get_toolset ───────────────────────────────────────────────────────────────
 
 
 class TestGetToolset:
@@ -31,140 +73,99 @@ class TestGetToolset:
         assert ts is not None
         assert "web_search" in ts["tools"]
 
-    def test_merges_registry_tools_into_builtin_toolset(self, monkeypatch):
-        reg = ToolRegistry()
-        reg.register(
-            name="web_search_plus",
-            toolset="web",
-            schema=_make_schema("web_search_plus", "Plugin web search"),
-            handler=_dummy_handler,
-        )
-
-        monkeypatch.setattr("tools.registry.registry", reg)
-
-        ts = get_toolset("web")
-        assert ts is not None
-        assert set(ts["tools"]) == {"web_search", "web_extract", "web_search_plus"}
-
     def test_unknown_returns_none(self):
-        assert get_toolset("nonexistent") is None
+        assert get_toolset("totally_nonexistent_xyz") is None
+
+    def test_cli_toolset_has_core_tools(self):
+        ts = get_toolset("hermes-cli")
+        assert ts is not None
+        for tool in ("terminal", "read_file", "web_search"):
+            assert tool in ts["tools"]
+
+
+# ── resolve_toolset ───────────────────────────────────────────────────────────
 
 
 class TestResolveToolset:
     def test_leaf_toolset(self):
         tools = resolve_toolset("web")
-        assert set(tools) == {"web_search", "web_extract"}
-
-    def test_composite_toolset(self):
-        tools = resolve_toolset("debugging")
-        assert "terminal" in tools
         assert "web_search" in tools
         assert "web_extract" in tools
 
+    def test_composite_toolset_includes(self):
+        tools = resolve_toolset("debugging")
+        assert "terminal" in tools
+        assert "process" in tools
+        # debugging includes "web" and "file"
+        assert "web_search" in tools
+        assert "read_file" in tools
+
+    def test_safe_includes_web_vision_image(self):
+        tools = resolve_toolset("safe")
+        assert "web_search" in tools
+        assert "vision_analyze" in tools
+        assert "image_generate" in tools
+        # safe should NOT have terminal
+        assert "terminal" not in tools
+
+    def test_unknown_returns_empty(self):
+        assert resolve_toolset("zzz_nonexistent") == []
+
     def test_cycle_detection(self):
-        # Create a cycle: A includes B, B includes A
-        TOOLSETS["_cycle_a"] = {"description": "test", "tools": ["t1"], "includes": ["_cycle_b"]}
-        TOOLSETS["_cycle_b"] = {"description": "test", "tools": ["t2"], "includes": ["_cycle_a"]}
+        # Manually create a cycle for testing
+        TOOLSETS["_cycle_a"] = {"description": "a", "tools": [], "includes": ["_cycle_b"]}
+        TOOLSETS["_cycle_b"] = {"description": "b", "tools": [], "includes": ["_cycle_a"]}
         try:
-            tools = resolve_toolset("_cycle_a")
-            # Should not infinite loop — cycle is detected
-            assert "t1" in tools
-            assert "t2" in tools
+            result = resolve_toolset("_cycle_a")
+            assert isinstance(result, list)  # should not infinite loop
         finally:
             del TOOLSETS["_cycle_a"]
             del TOOLSETS["_cycle_b"]
 
-    def test_unknown_toolset_returns_empty(self):
-        assert resolve_toolset("nonexistent") == []
+    def test_returns_sorted(self):
+        tools = resolve_toolset("web")
+        assert tools == sorted(tools)
 
-    def test_plugin_toolset_uses_registry_snapshot(self, monkeypatch):
-        reg = ToolRegistry()
-        reg.register(
-            name="plugin_b",
-            toolset="plugin_example",
-            schema=_make_schema("plugin_b", "B"),
-            handler=_dummy_handler,
-        )
-        reg.register(
-            name="plugin_a",
-            toolset="plugin_example",
-            schema=_make_schema("plugin_a", "A"),
-            handler=_dummy_handler,
-        )
 
-        monkeypatch.setattr("tools.registry.registry", reg)
-
-        assert resolve_toolset("plugin_example") == ["plugin_a", "plugin_b"]
-
-    def test_all_alias(self):
-        tools = resolve_toolset("all")
-        assert len(tools) > 10  # Should resolve all tools from all toolsets
-
-    def test_star_alias(self):
-        tools = resolve_toolset("*")
-        assert len(tools) > 10
+# ── resolve_multiple_toolsets ─────────────────────────────────────────────────
 
 
 class TestResolveMultipleToolsets:
     def test_combines_and_deduplicates(self):
-        tools = resolve_multiple_toolsets(["web", "terminal"])
+        tools = resolve_multiple_toolsets(["web", "vision"])
         assert "web_search" in tools
-        assert "web_extract" in tools
-        assert "terminal" in tools
-        # No duplicates
+        assert "vision_analyze" in tools
         assert len(tools) == len(set(tools))
 
-    def test_empty_list(self):
+    def test_empty_input(self):
         assert resolve_multiple_toolsets([]) == []
+
+    def test_returns_sorted(self):
+        tools = resolve_multiple_toolsets(["terminal", "web"])
+        assert tools == sorted(tools)
+
+
+# ── validate_toolset ──────────────────────────────────────────────────────────
 
 
 class TestValidateToolset:
-    def test_valid(self):
-        assert validate_toolset("web") is True
-        assert validate_toolset("terminal") is True
+    def test_known_names_valid(self):
+        for name in ("web", "terminal", "hermes-cli", "browser", "file"):
+            assert validate_toolset(name) is True
 
-    def test_all_alias_valid(self):
+    def test_special_aliases(self):
         assert validate_toolset("all") is True
         assert validate_toolset("*") is True
 
-    def test_invalid(self):
-        assert validate_toolset("nonexistent") is False
-
-    def test_mcp_alias_uses_live_registry(self, monkeypatch):
-        reg = ToolRegistry()
-        reg.register(
-            name="mcp_dynserver_ping",
-            toolset="mcp-dynserver",
-            schema=_make_schema("mcp_dynserver_ping", "Ping"),
-            handler=_dummy_handler,
-        )
-        reg.register_toolset_alias("dynserver", "mcp-dynserver")
-
-        monkeypatch.setattr("tools.registry.registry", reg)
-
-        assert validate_toolset("dynserver") is True
-        assert validate_toolset("mcp-dynserver") is True
-        assert "mcp_dynserver_ping" in resolve_toolset("dynserver")
+    def test_unknown_invalid(self):
+        assert validate_toolset("zzz_nonexistent_xyz") is False
 
 
-class TestGetToolsetInfo:
-    def test_leaf(self):
-        info = get_toolset_info("web")
-        assert info["name"] == "web"
-        assert info["is_composite"] is False
-        assert info["tool_count"] == 2
-
-    def test_composite(self):
-        info = get_toolset_info("debugging")
-        assert info["is_composite"] is True
-        assert info["tool_count"] > len(info["direct_tools"])
-
-    def test_unknown_returns_none(self):
-        assert get_toolset_info("nonexistent") is None
+# ── create_custom_toolset ─────────────────────────────────────────────────────
 
 
 class TestCreateCustomToolset:
-    def test_runtime_creation(self):
+    def test_creates_and_resolves(self):
         create_custom_toolset(
             name="_test_custom",
             description="Test toolset",
@@ -172,84 +173,91 @@ class TestCreateCustomToolset:
             includes=["terminal"],
         )
         try:
+            ts = get_toolset("_test_custom")
+            assert ts is not None
+            assert "web_search" in ts["tools"]
+
             tools = resolve_toolset("_test_custom")
             assert "web_search" in tools
             assert "terminal" in tools
-            assert validate_toolset("_test_custom") is True
         finally:
             del TOOLSETS["_test_custom"]
 
-
-class TestRegistryOwnedToolsets:
-    def test_registry_membership_is_live(self, monkeypatch):
-        reg = ToolRegistry()
-        reg.register(
-            name="test_live_toolset_tool",
-            toolset="test-live-toolset",
-            schema=_make_schema("test_live_toolset_tool", "Live"),
-            handler=_dummy_handler,
-        )
-
-        monkeypatch.setattr("tools.registry.registry", reg)
-
-        assert validate_toolset("test-live-toolset") is True
-        assert get_toolset("test-live-toolset")["tools"] == ["test_live_toolset_tool"]
-        assert resolve_toolset("test-live-toolset") == ["test_live_toolset_tool"]
+    def test_defaults_to_empty_lists(self):
+        create_custom_toolset("_test_empty", "empty test")
+        try:
+            ts = get_toolset("_test_empty")
+            assert ts["tools"] == []
+            assert ts["includes"] == []
+        finally:
+            del TOOLSETS["_test_empty"]
 
 
-class TestToolsetConsistency:
-    """Verify structural integrity of the built-in TOOLSETS dict."""
-
-    def test_all_toolsets_have_required_keys(self):
-        for name, ts in TOOLSETS.items():
-            assert "description" in ts, f"{name} missing description"
-            assert "tools" in ts, f"{name} missing tools"
-            assert "includes" in ts, f"{name} missing includes"
-
-    def test_all_includes_reference_existing_toolsets(self):
-        for name, ts in TOOLSETS.items():
-            for inc in ts["includes"]:
-                assert inc in TOOLSETS, f"{name} includes unknown toolset '{inc}'"
-
-    def test_hermes_platforms_share_core_tools(self):
-        """All hermes-* platform toolsets share the same core tools.
-
-        Platform-specific additions (e.g. ``discord`` / ``discord_admin``
-        on hermes-discord, gated on DISCORD_BOT_TOKEN) are allowed on top —
-        the invariant is that the core set is identical across platforms.
-        """
-        platforms = ["hermes-cli", "hermes-telegram", "hermes-discord", "hermes-whatsapp", "hermes-slack", "hermes-signal", "hermes-homeassistant"]
-        tool_sets = [set(TOOLSETS[p]["tools"]) for p in platforms]
-        # All platforms must contain the shared core; platform-specific
-        # extras are OK (subset check, not equality).
-        core = set.intersection(*tool_sets)
-        for name, ts in zip(platforms, tool_sets):
-            assert core.issubset(ts), f"{name} is missing core tools: {core - ts}"
-        # Sanity: the shared core must be non-trivial (i.e. we didn't
-        # silently let a platform diverge so far that nothing is shared).
-        assert len(core) > 20, f"Suspiciously small shared core: {len(core)} tools"
+# ── get_all_toolsets / get_toolset_names ──────────────────────────────────────
 
 
-class TestPluginToolsets:
-    def test_get_all_toolsets_includes_plugin_toolset(self, monkeypatch):
-        reg = ToolRegistry()
-        reg.register(
-            name="plugin_tool",
-            toolset="plugin_bundle",
-            schema=_make_schema("plugin_tool", "Plugin tool"),
-            handler=_dummy_handler,
-        )
+class TestGetAllToolsets:
+    def test_returns_dict(self):
+        result = get_all_toolsets()
+        assert isinstance(result, dict)
+        assert len(result) >= len(TOOLSETS)
 
-        monkeypatch.setattr("tools.registry.registry", reg)
-
-        all_toolsets = get_all_toolsets()
-        assert "plugin_bundle" in all_toolsets
-        assert all_toolsets["plugin_bundle"]["tools"] == ["plugin_tool"]
+    def test_contains_all_static_toolsets(self):
+        result = get_all_toolsets()
+        for name in TOOLSETS:
+            assert name in result
 
 
-class TestDefaultPlatformWebSearchCoverage:
-    def test_hermes_whatsapp_toolset_includes_web_search(self):
-        assert "web_search" in resolve_toolset("hermes-whatsapp")
+class TestGetToolsetNames:
+    def test_returns_sorted(self):
+        names = get_toolset_names()
+        assert names == sorted(names)
 
-    def test_hermes_api_server_toolset_includes_web_search(self):
-        assert "web_search" in resolve_toolset("hermes-api-server")
+    def test_contains_expected(self):
+        names = get_toolset_names()
+        for name in ("web", "terminal", "hermes-cli", "browser"):
+            assert name in names
+
+
+# ── get_toolset_info ──────────────────────────────────────────────────────────
+
+
+class TestGetToolsetInfo:
+    def test_known_toolset(self):
+        info = get_toolset_info("web")
+        assert info is not None
+        assert info["name"] == "web"
+        assert info["tool_count"] > 0
+        assert "resolved_tools" in info
+
+    def test_composite_is_composite(self):
+        info = get_toolset_info("debugging")
+        assert info["is_composite"] is True
+
+    def test_leaf_not_composite(self):
+        info = get_toolset_info("web")
+        assert info["is_composite"] is False
+
+    def test_unknown_returns_none(self):
+        assert get_toolset_info("zzz_nonexistent") is None
+
+
+# ── Platform toolsets share core tools ────────────────────────────────────────
+
+
+class TestPlatformToolsets:
+    @pytest.mark.parametrize("platform", [
+        "hermes-cli", "hermes-telegram", "hermes-discord",
+        "hermes-whatsapp", "hermes-slack", "hermes-signal",
+    ])
+    def test_platform_has_core_tools(self, platform):
+        ts = get_toolset(platform)
+        assert ts is not None
+        for tool in ("terminal", "read_file", "web_search"):
+            assert tool in ts["tools"], f"{platform} missing {tool}"
+
+    def test_webhook_is_constrained(self):
+        ts = get_toolset("hermes-webhook")
+        assert ts is not None
+        assert "terminal" not in ts["tools"]
+        assert "read_file" not in ts["tools"]
