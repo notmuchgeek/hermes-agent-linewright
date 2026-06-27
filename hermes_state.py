@@ -747,7 +747,7 @@ class SessionDB:
                     if self._conn is not None:
                         self._conn.close()
                 except Exception:
-                    pass
+                    logger.debug("Failed to close malformed DB connection before repair", exc_info=True)
                 report = repair_state_db_schema(self.db_path)
                 if not report.get("repaired"):
                     raise
@@ -942,7 +942,7 @@ class SessionDB:
                         try:
                             self._conn.rollback()
                         except Exception:
-                            pass
+                            logger.debug("Rollback after write failure failed", exc_info=True)
                         raise
                 # Success — periodic best-effort checkpoint.
                 self._write_count += 1
@@ -1009,7 +1009,7 @@ class SessionDB:
                 try:
                     self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 except Exception:
-                    pass
+                    logger.debug("WAL checkpoint on close failed", exc_info=True)
                 self._conn.close()
                 self._conn = None
 
@@ -4763,7 +4763,7 @@ class SessionDB:
             try:
                 self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             except Exception:
-                pass
+                logger.debug("WAL checkpoint before VACUUM failed", exc_info=True)
             self._conn.execute("VACUUM")
         return optimized
 

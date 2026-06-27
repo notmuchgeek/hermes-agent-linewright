@@ -1262,7 +1262,7 @@ class AIAgent:
             except Exception:
                 # Fall back to the generic GPT-5 rule if Copilot-specific
                 # logic is unavailable for any reason.
-                pass
+                logger.debug("Copilot responses API check failed", exc_info=True)
         return AIAgent._model_requires_responses_api(model)
 
     def _max_tokens_param(self, value: int) -> dict:
@@ -2234,7 +2234,7 @@ class AIAgent:
                 request=self._api_request_payload_for_hook(api_kwargs),
             )
         except Exception:
-            pass
+            logger.debug("Failed to fire API error hook", exc_info=True)
 
     def _dump_api_request_debug(
         self,
@@ -2589,7 +2589,7 @@ class AIAgent:
             if isinstance(_display, dict) and "file_mutation_verifier" in _display:
                 return bool(_display.get("file_mutation_verifier"))
         except Exception:
-            pass
+            logger.debug("Failed to load file_mutation_verifier config", exc_info=True)
         return True  # safe default: verifier on
 
     # Bare absolute / home / Windows-drive file paths in a footer line.
@@ -2686,7 +2686,7 @@ class AIAgent:
             if isinstance(_display, dict) and "turn_completion_explainer" in _display:
                 return bool(_display.get("turn_completion_explainer"))
         except Exception:
-            pass
+            logger.debug("Failed to load turn_completion_explainer config", exc_info=True)
         return True  # safe default: explainer on
 
     @staticmethod
@@ -2826,7 +2826,7 @@ class AIAgent:
             if state is not None:
                 self._rate_limit_state = state
         except Exception:
-            pass  # Never let header parsing break the agent loop
+            logger.debug("Rate-limit header parsing failed", exc_info=True)
 
     def get_rate_limit_state(self):
         """Return the last captured RateLimitState, or None."""
@@ -3003,7 +3003,7 @@ class AIAgent:
             else:
                 logger.debug("OpenRouter response cache %s", status.upper())
         except Exception:
-            pass  # Never let header parsing break the agent loop
+            logger.debug("OpenRouter cache status parsing failed", exc_info=True)
 
     def get_activity_summary(self) -> dict:
         """Return a snapshot of the agent's current activity for diagnostics.
@@ -3039,7 +3039,7 @@ class AIAgent:
             try:
                 self._memory_manager.shutdown_all()
             except Exception:
-                pass
+                logger.debug("Memory provider shutdown failed", exc_info=True)
         # Notify context engine of session end (flush DAG, close DBs, etc.)
         if hasattr(self, "context_compressor") and self.context_compressor:
             try:
@@ -3048,7 +3048,7 @@ class AIAgent:
                     messages or [],
                 )
             except Exception:
-                pass
+                logger.debug("Context engine on_session_end failed", exc_info=True)
 
     def commit_memory_session(self, messages: list = None) -> None:
         """Trigger end-of-session extraction without tearing providers down.
@@ -3059,7 +3059,7 @@ class AIAgent:
             try:
                 self._memory_manager.on_session_end(messages or [])
             except Exception:
-                pass
+                logger.debug("Memory provider on_session_end failed during commit", exc_info=True)
         # Notify context engine of session end too — same lifecycle moment as
         # the memory manager's on_session_end. Without this, engines that
         # accumulate per-session state (DAGs, summaries) leak that state from
@@ -3073,7 +3073,7 @@ class AIAgent:
                     messages or [],
                 )
             except Exception:
-                pass
+                logger.debug("Context engine on_session_end failed during commit", exc_info=True)
 
     def _sync_external_memory_for_turn(
         self,
@@ -3134,7 +3134,7 @@ class AIAgent:
                 session_id=self.session_id or "",
             )
         except Exception:
-            pass
+            logger.debug("Memory provider sync failed", exc_info=True)
 
     def release_clients(self) -> None:
         """Release LLM client resources WITHOUT tearing down session tool state.
@@ -3985,7 +3985,7 @@ class AIAgent:
                 if _ph2 and _ph2.default_headers:
                     _ph_headers = dict(_ph2.default_headers)
             except Exception:
-                pass
+                logger.debug("Failed to load provider default_headers for %s", self.provider, exc_info=True)
             if _ph_headers:
                 self._client_kwargs["default_headers"] = _ph_headers
             else:
@@ -4460,7 +4460,7 @@ class AIAgent:
             if profile is not None:
                 return getattr(profile, "supports_vision_tool_messages", True)
         except Exception:
-            pass
+            logger.debug("Failed to check supports_vision_tool_messages", exc_info=True)
         return True  # default: assume compatible
 
     def _preprocess_anthropic_content(self, content: Any, role: str) -> Any:
