@@ -345,7 +345,7 @@ def _notify_session_boundary(event_type: str, session_id: str | None) -> None:
 
         _invoke_hook(event_type, session_id=session_id, platform="tui")
     except Exception:
-        pass
+        logger.debug("Session lifecycle hook '%s' failed", event_type, exc_info=True)
 
 
 def _claim_active_session_slot(
@@ -401,7 +401,7 @@ def _finalize_session(session: dict | None, end_reason: str = "tui_close") -> No
         try:
             agent.commit_memory_session(history)
         except Exception:
-            pass
+            logger.debug("commit_memory_session failed during finalize", exc_info=True)
 
     session_key = session.get("session_key")
     session_id = getattr(agent, "session_id", None) or session_key
@@ -417,7 +417,7 @@ def _finalize_session(session: dict | None, end_reason: str = "tui_close") -> No
             if db is not None:
                 db.end_session(session_id, end_reason)
         except Exception:
-            pass
+            logger.debug("Failed to mark session ended in DB", exc_info=True)
 
     # Close the slash-worker subprocess as part of finalize itself, not just
     # in the callers. Defense-in-depth: every session-end path goes through
@@ -432,7 +432,7 @@ def _finalize_session(session: dict | None, end_reason: str = "tui_close") -> No
         if worker:
             worker.close()
     except Exception:
-        pass
+        logger.debug("Slash-worker close failed during finalize", exc_info=True)
 
 
 def _teardown_session(session: dict | None, *, end_reason: str = "tui_close") -> None:
@@ -454,13 +454,13 @@ def _teardown_session(session: dict | None, *, end_reason: str = "tui_close") ->
         if key := session.get("session_key"):
             unregister_gateway_notify(key)
     except Exception:
-        pass
+        logger.debug("Failed to unregister gateway notify during teardown", exc_info=True)
     try:
         agent = session.get("agent")
         if agent is not None and hasattr(agent, "close"):
             agent.close()
     except Exception:
-        pass
+        logger.debug("Agent close failed during teardown", exc_info=True)
     # NOTE: the slash-worker is closed inside _finalize_session (the single
     # _finalized-guarded chokepoint that main folded it into), exactly once.
     # We deliberately do NOT re-close it here — _teardown_session's job beyond
@@ -979,7 +979,7 @@ def _start_agent_build(sid: str, session: dict) -> None:
                 worker = _SlashWorker(key, getattr(agent, "model", _resolve_model()))
                 _attach_worker(sid, current, worker)
             except Exception:
-                pass
+                logger.debug("Failed to create or attach slash-worker", exc_info=True)
 
             try:
                 from tools.approval import (
@@ -993,7 +993,7 @@ def _start_agent_build(sid: str, session: dict) -> None:
                 notify_registered = True
                 load_permanent_allowlist()
             except Exception:
-                pass
+                logger.debug("Failed to register approval notifier", exc_info=True)
 
             _wire_callbacks(sid)
             # Hydrate credits notices at session OPEN (not just on the first
@@ -1004,7 +1004,7 @@ def _start_agent_build(sid: str, session: dict) -> None:
 
                 seed_credits_at_session_start(agent)
             except Exception:
-                pass
+                logger.debug("Failed to seed credits at session start", exc_info=True)
             with _sessions_lock:
                 if sid in _sessions:
                     _sessions[sid]["_notif_stop"] = _start_notification_poller(sid, _sessions[sid])

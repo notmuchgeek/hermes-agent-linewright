@@ -1777,7 +1777,7 @@ def _try_resolve_fallback_provider() -> dict | None:
                 logger.debug("Fallback entry %s failed: %s", entry.get("provider"), fb_exc)
                 continue
     except Exception:
-        pass
+        logger.debug("Fallback model resolution failed", exc_info=True)
     return None
 
 
@@ -2074,7 +2074,7 @@ def _load_gateway_config() -> dict:
             raw = read_raw_config()
             used_canonical = True
     except Exception:
-        pass
+        logger.debug("Canonical config read failed", exc_info=True)
 
     if not used_canonical:
         try:
@@ -2094,7 +2094,7 @@ def _load_gateway_config() -> dict:
         from hermes_cli import managed_scope
         raw = managed_scope.apply_managed_overlay(raw if isinstance(raw, dict) else {})
     except Exception:
-        pass
+        logger.debug("Managed scope overlay failed", exc_info=True)
     return raw if isinstance(raw, dict) else {}
 
 
