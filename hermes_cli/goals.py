@@ -37,6 +37,8 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils import truncate_text as _truncate
+
 logger = logging.getLogger(__name__)
 
 
@@ -284,12 +286,7 @@ def clear_goal(session_id: str) -> None:
 # ──────────────────────────────────────────────────────────────────────
 
 
-def _truncate(text: str, limit: int) -> str:
-    if not text:
-        return ""
-    if len(text) <= limit:
-        return text
-    return text[:limit] + "… [truncated]"
+
 
 
 _JSON_OBJECT_RE = re.compile(r"\{.*?\}", re.DOTALL)

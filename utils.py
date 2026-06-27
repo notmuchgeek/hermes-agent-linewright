@@ -4,6 +4,7 @@ import errno
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -449,3 +450,67 @@ def base_url_host_matches(base_url: str, domain: str) -> bool:
     if not domain:
         return False
     return hostname == domain or hostname.endswith("." + domain)
+
+
+# ─── Text Truncation ──────────────────────────────────────────────────────────
+
+def truncate_text(text: str, limit: int, *, suffix: str = "\u2026") -> str:
+    """Truncate *text* to at most *limit* characters, appending *suffix*.
+
+    Returns the empty string for falsy input.  When *text* fits within
+    *limit* it is returned unchanged.  Otherwise the result is
+    ``text[:limit - len(suffix)] + suffix``, guaranteeing the return
+    value never exceeds *limit* characters.
+    """
+    if not text:
+        return ""
+    if len(text) <= limit:
+        return text
+    return text[: limit - len(suffix)] + suffix
+
+
+# ─── JSON Extraction ──────────────────────────────────────────────────────────
+
+_CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*$", re.MULTILINE | re.IGNORECASE)
+
+
+def extract_json_blob(raw: str) -> "dict | None":
+    """Leniently extract a JSON object from *raw* text.
+
+    Strips Markdown code fences, finds the outermost ``{…}`` span, and
+    attempts ``json.loads``.  Returns the parsed ``dict`` or ``None``.
+    """
+    if not raw:
+        return None
+    stripped = _CODE_FENCE_RE.sub("", raw.strip())
+    first = stripped.find("{")
+    last = stripped.rfind("}")
+    if first == -1 or last == -1 or last <= first:
+        return None
+    candidate = stripped[first : last + 1]
+    try:
+        val = json.loads(candidate)
+    except (ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(val, dict):
+        return None
+    return val
+
+
+# ─── Human-readable File Size ─────────────────────────────────────────────────
+
+def format_size(nbytes: "int | float", *, decimal_bytes: bool = False) -> str:
+    """Return a human-readable file-size string (e.g. ``'12.3 MB'``).
+
+    When *decimal_bytes* is False (default), byte values are formatted
+    without a decimal point (``'512 B'``); when True they include one
+    (``'512.0 B'``).
+    """
+    size = float(nbytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024.0:
+            if unit == "B" and not decimal_bytes:
+                return f"{size:.0f} {unit}"
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} TB"
